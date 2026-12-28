@@ -1,193 +1,260 @@
 <template>
-	<div
-		ref="gameBoardRef"
-		class="az-board"
-		:style="{
-			'--az-board-pattern-size': `${tile * 2}px`,
-			'--az-board-tile': `${tile}px`,
-			height: `${boardHeight + tile * 2}px`,
-			width: `${boardWidth + tile * 2}px`
-		}"
-		tabindex="0"
-		@contextmenu.prevent="toggleMode"
-		@mousedown="onMouseDown"
-	>
-		<div
-			v-for="activeRegion in activeRegions"
-			:key="activeRegion.id"
-			class="az-board__active-region"
-			:class="{
-				'az-board__active-region--horizontal': mode === 'horizontal',
-				'az-board__active-region--vertical': mode === 'vertical'
-			}"
-			:style="getRegionStyle(activeRegion)"
-		/>
+    <Board
+        :ref="setGameBoardRef"
+        :aria-label="gameName"
+        :cols="cols"
+        grid
+        overflow-hidden
+        role="group"
+        :rows="rows"
+        :style="{
+            gridTemplateColumns: `repeat(${cols}, 1fr)`,
+            gridTemplateRows: `repeat(${rows}, 1fr)`,
+            '--tile-angle': mode === 'vertical' ? '0deg' : '90deg',
+            '--tile-cursor': mode === 'vertical' ? 'ns-resize' : 'ew-resize'
+        }"
+        tabindex="-1"
+        :tile-size="tile"
+        variant="light"
+        @contextmenu.prevent="toggleMode"
+        @focusin="updateFocusedElement"
+        @focusout="leaveBoard"
+        @keydown="handleTileNavigation"
+    >
+        <GameLines :active-line="activeLine" :tile="tile" />
 
-		<GameCuttingLines
-			:active-line="activeLine"
-			:tile="tile"
-		/>
+        <GameBall v-for="ball in balls" :key="ball.id" :ball="ball" :tile="tile" />
 
-		<GameBall
-			v-for="ball in balls"
-			:key="`${ball.id}-${ball.color}`"
-			:ball="ball"
-			:tile="tile"
-		/>
+        <GameTile
+            v-for="(available, index) in availableTiles"
+            :key="index"
+            v-memo="[available, elementsInert, focusedIndex === index]"
+            :available="available"
+            :class="{ 'az-tile--alternate': (Math.floor(index / cols) + index % cols) % 2 === 0 }"
+            :inert="elementsInert"
+            :label="labels[index]"
+            :selected="focusedIndex === index"
+            @activate="activateTile(index)"
+            @rotate="toggleMode"
+        />
 
-		<div
-			v-for="blockedRegion in blockedRegions"
-			:key="blockedRegion.id"
-			class="az-board__blocked-region"
-			:style="getRegionStyle(blockedRegion)"
-		/>
+        <Announcer :text="gameAnnouncement" />
 
-		<slot />
-	</div>
+        <OverlayLostLifeAnimation v-if="overlay === 'lifeLost'" />
+
+        <OverlayText v-if="overlayText" :text="overlayText" />
+
+        <OverlayInput
+            v-if="showInput"
+            heading="What's your name?"
+            placeholder="Type your name and hit enter"
+            @close="closeInput"
+            @submit="submitScore"
+        />
+    </Board>
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
+import { Announcer, Board, OverlayInput, OverlayLostLifeAnimation, OverlayText, useDelay, useFocus, useGameEnd, useScores } from 'vue-design-system'
+
+import { useAnnouncements } from '@/composables/useAnnouncements'
+import { useGame } from '@/composables/useGame'
 
 import GameBall from '@/components/GameBall.vue'
-import GameCuttingLines from '@/components/GameCuttingLines.vue'
+import GameLines from '@/components/GameLines.vue'
+import GameTile from '@/components/GameTile.vue'
 
-import type { ActiveLine, Ball, Direction, Region, Wall } from '@/types/jezzBall'
+import type { GameOverlay, GameScreen } from '@/types/jezzBall'
 
 const props = defineProps<{
-	activeLine: ActiveLine | null
-	activeRegions: Region[]
-	balls: Ball[]
-	boardHeight: number
-	boardWidth: number
-	capturedRegions: Region[]
-	committedLines: Wall[]
-	mode: Direction
-	paused: boolean
-	tile: number
-	walls: Wall[]
+    gameName: string
+    screenActive: boolean
+    storageKey: string
 }>()
 
 const emit = defineEmits<{
-	startLine: [x: number, y: number]
-	toggleMode: []
+    navigate: [screen: GameScreen]
 }>()
 
-const gameBoardRef = ref<HTMLElement | null>(null)
+const gameBoardRef = shallowRef<HTMLDivElement | null>(null)
+const { addScore, isHighScore } = useScores(props.storageKey)
+const { clearScheduledAction, schedule } = useDelay()
+const { beginGameEnd, closeInput, isEnding, resetGameEnd, scoreSaved, showInput, showResultOverlay } = useGameEnd(
+    screen => emit('navigate', screen)
+)
+const lifeLost = ref(false)
+const overlay = computed<GameOverlay>(() => {
+    if (showInput.value) return 'input'
+    if (showResultOverlay.value) return 'lost'
 
-const blockedRegions = computed<Region[]>(() => {
-	return [
-		...props.capturedRegions,
-		...props.committedLines,
-		...props.walls
-	]
+    return lifeLost.value ? 'lifeLost' : null
+})
+const game = useGame()
+const {
+    activeLine,
+    activeRegions,
+    balls,
+    cols,
+    hasStartedGame,
+    mode,
+    paused,
+    rows,
+    showLevel,
+    state,
+    tile,
+    pauseGame,
+    startLine,
+    toggleMode
+} = game
+const { gameAnnouncement } = useAnnouncements(game, overlay)
+const elementsInert = computed(() => !props.screenActive || paused.value)
+const { focusActiveElement, focusedIndex, handleNavigation, updateFocusedElement } = useFocus({
+    cols: computed(() => cols),
+    elementClass: 'az-tile',
+    elementsInert,
+    gameBoardRef
 })
 
-const clamp = (value: number, min: number, max: number) => {
-	return Math.max(min, Math.min(max, value))
+const labels = Array.from(
+    { length: cols * rows },
+    (_, index) => `Row ${Math.floor(index / cols) + 1}, column ${index % cols + 1}`
+)
+
+const overlayText = computed(() => {
+    if (showResultOverlay.value) return 'GAME OVER'
+    if (isEnding.value) return ''
+    if (props.screenActive && paused.value) return 'PAUSED'
+
+    return showLevel.value && props.screenActive ? `LEVEL ${state.value.level}` : ''
+})
+
+const availableTiles = computed(() => {
+    const available = Array<boolean>(cols * rows).fill(false)
+
+    for (const region of activeRegions.value) {
+        for (let y = region.y; y < region.y + region.height; y += tile) {
+            const start = y / tile * cols + region.x / tile
+            available.fill(true, start, start + region.width / tile)
+        }
+    }
+
+    return available
+})
+
+const setGameBoardRef = (instance: Element | ComponentPublicInstance | null) => {
+    const element = instance instanceof Element ? instance : instance?.$el
+
+    gameBoardRef.value = element instanceof HTMLDivElement ? element : null
 }
 
-const snap = (value: number) => {
-	return Math.floor(value / props.tile) * props.tile
+const hasFocus = () => gameBoardRef.value?.contains(document.activeElement) ?? false
+
+const leaveBoard = (event: FocusEvent) => {
+    if (elementsInert.value || gameBoardRef.value?.contains(event.relatedTarget as Node | null)) return
+    if (event.target instanceof HTMLButtonElement && event.target.disabled) return
+
+    focusedIndex.value = availableTiles.value.indexOf(true)
 }
 
-const focusGameBoard = () => {
-	gameBoardRef.value?.focus()
+const handleTileNavigation = (event: KeyboardEvent) => {
+    const current = focusedIndex.value
+    handleNavigation(event)
+
+    const step = focusedIndex.value - current
+    if (!step || availableTiles.value[focusedIndex.value]) return
+
+    const row = Math.floor(current / cols)
+    const horizontal = Math.abs(step) === 1
+    let index = focusedIndex.value + step
+
+    while (index >= 0 && index < availableTiles.value.length) {
+        if (horizontal && Math.floor(index / cols) !== row) break
+        if (availableTiles.value[index]) {
+            focusedIndex.value = index
+            focusActiveElement()
+            return
+        }
+
+        index += step
+    }
+
+    focusedIndex.value = current
 }
 
-const getRegionStyle = (region: Region) => {
-	return {
-		backgroundPosition: `${-region.x}px ${-region.y}px, ${props.tile - region.x}px ${props.tile - region.y}px`,
-		height: `${region.height}px`,
-		left: `${region.x}px`,
-		top: `${region.y}px`,
-		width: `${region.width}px`
-	}
+const activateTile = (index: number) => {
+    if (elementsInert.value || !availableTiles.value[index]) return
+
+    startLine(index % cols * tile, Math.floor(index / cols) * tile)
 }
 
-const getLocalPosition = (event: MouseEvent) => {
-	const rect = gameBoardRef.value?.getBoundingClientRect()
+const enterBoard = (focusBoard: boolean) => {
+    if (focusBoard) return focusActiveElement()
 
-	if (!rect) {
-		return {
-			x: 0,
-			y: 0
-		}
-	}
-
-	return {
-		x: clamp(event.clientX - rect.left - props.tile, 0, props.boardWidth - props.tile),
-		y: clamp(event.clientY - rect.top - props.tile, 0, props.boardHeight - props.tile)
-	}
+    focusedIndex.value = availableTiles.value.indexOf(true)
+    void nextTick(() => gameBoardRef.value?.focus({ preventScroll: true }))
 }
 
-const onMouseDown = (event: MouseEvent) => {
-	if (event.button !== 0) return
-	if (props.paused) return
+const submitScore = (name: string) => {
+    if (!showInput.value) return
 
-	focusGameBoard()
-
-	const position = getLocalPosition(event)
-
-	emit('startLine', snap(position.x), snap(position.y))
+    addScore({ name, score: state.value.score })
+    scoreSaved()
 }
 
-const toggleMode = () => {
-	if (props.paused) return
+watch(() => state.value.lives.current, (lives, previousLives) => {
+    if (lives >= previousLives) return
 
-	focusGameBoard()
+    clearScheduledAction()
 
-	emit('toggleMode')
+    if (lives > 0) {
+        lifeLost.value = true
+        schedule(() => { lifeLost.value = false }, 1000)
+        return
+    }
+
+    lifeLost.value = false
+    const score = state.value.score
+    beginGameEnd(score > 0 && isHighScore(score))
+})
+
+onBeforeUnmount(clearScheduledAction)
+
+const startGame = (focusBoard = false) => {
+    clearScheduledAction()
+    resetGameEnd()
+    lifeLost.value = false
+    focusedIndex.value = 0
+    game.startGame()
+    enterBoard(focusBoard)
 }
 
-onMounted(() => {
-	focusGameBoard()
+const resumeGame = (focusBoard = false) => {
+    game.resumeGame()
+    enterBoard(focusBoard)
+}
+
+const togglePause = () => {
+    game.togglePause()
+    if (!paused.value) focusActiveElement()
+}
+
+watch(availableTiles, available => {
+    if (available[focusedIndex.value]) return
+
+    const next = available.indexOf(true, focusedIndex.value + 1)
+    focusedIndex.value = next >= 0 ? next : available.indexOf(true)
+    if (hasFocus()) focusActiveElement()
+})
+
+defineExpose({
+    hasStartedGame,
+    isEnding,
+    showInput,
+    state,
+    pauseGame,
+    resumeGame,
+    startGame,
+    togglePause
 })
 </script>
-
-<style lang="scss" scoped>
-.az-board {
-	position: relative;
-	box-sizing: border-box;
-	overflow: hidden;
-	border: var(--az-board-tile) solid $color-milk-200;
-	background-color: $color-milk-300;
-	background-image:
-		repeating-linear-gradient(45deg, $color-milk-300 25%, transparent 25%, transparent 75%, $color-milk-300 75%, $color-milk-300),
-		repeating-linear-gradient(45deg, $color-milk-300 25%, #B3B3AC 25%, #B3B3AC 75%, $color-milk-300 75%, $color-milk-300);
-	background-position: 0 0, var(--az-board-tile) var(--az-board-tile);
-	background-size: var(--az-board-pattern-size) var(--az-board-pattern-size);
-	cursor: default;
-	outline: none;
-
-	&__active-region,
-	&__blocked-region {
-		position: absolute;
-	}
-
-	&__active-region {
-		background-color: $color-milk-200;
-		background-image:
-			repeating-linear-gradient(45deg, $color-milk-200 25%, transparent 25%, transparent 75%, $color-milk-200 75%, $color-milk-200),
-			repeating-linear-gradient(45deg, $color-milk-200 25%, #EFEFEB 25%, #EFEFEB 75%, $color-milk-200 75%, $color-milk-200);
-		background-size: var(--az-board-pattern-size) var(--az-board-pattern-size);
-
-		&--horizontal {
-			cursor: ew-resize;
-		}
-
-		&--vertical {
-			cursor: ns-resize;
-		}
-	}
-
-	&__blocked-region {
-		pointer-events: none;
-		background-color: $color-milk-300;
-		background-image:
-			repeating-linear-gradient(45deg, $color-milk-300 25%, transparent 25%, transparent 75%, $color-milk-300 75%, $color-milk-300),
-			repeating-linear-gradient(45deg, $color-milk-300 25%, #B3B3AC 25%, #B3B3AC 75%, $color-milk-300 75%, $color-milk-300);
-		background-size: var(--az-board-pattern-size) var(--az-board-pattern-size);
-	}
-}
-</style>

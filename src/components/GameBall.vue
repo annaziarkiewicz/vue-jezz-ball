@@ -1,28 +1,21 @@
 <template>
-	<div
-		class="az-ball"
-		:style="{
-			left: ball.x + 'px',
-			top: ball.y + 'px',
-			width: tile + 'px',
-			height: tile + 'px',
-			'--az-ball-angle': angle + 'deg',
-			'--az-ball-size': tile + 'px',
-			'--az-ball-tail-size': tile * 3 + 'px'
-		}"
-	>
-		<div class="az-ball__comet">
-			<div
-				class="az-ball__tail"
-				:class="`az-ball__tail--${ball.color}`"
-			/>
-
-			<div
-				class="az-ball__body"
-				:class="`az-ball__body--${ball.color}`"
-			/>
-		</div>
-	</div>
+    <div
+        class="az-ball"
+        :style="{
+            left: ball.x + 'px',
+            top: ball.y + 'px',
+            width: tile + 'px',
+            height: tile + 'px',
+            '--az-ball-angle': angle + 'deg',
+            '--az-ball-size': tile + 'px',
+            '--az-ball-tail-size': tile * 3 + 'px'
+        }"
+    >
+        <div class="az-ball__comet" :class="`az-ball__comet--${ball.color}`">
+            <div class="az-ball__tail" />
+            <div class="az-ball__body" />
+        </div>
+    </div>
 </template>
 
 <script lang="ts" setup>
@@ -31,92 +24,71 @@ import { computed } from 'vue'
 import type { Ball } from '@/types/jezzBall'
 
 const props = defineProps<{
-	ball: Ball
-	tile: number
+    ball: Ball
+    tile: number
 }>()
 
 const angle = computed(() => {
-	return Math.atan2(props.ball.speedY, props.ball.speedX) * 180 / Math.PI
+    return Math.atan2(props.ball.speedY, props.ball.speedX) * 180 / Math.PI
 })
 </script>
 
 <style lang="scss" scoped>
 .az-ball {
-	position: absolute;
-	overflow: visible;
-	pointer-events: none;
+    position: absolute;
+    overflow: visible;
+    pointer-events: none;
 
-	&__comet {
-		position: absolute;
-		top: 50%;
-		left: 50%;
-		width: var(--az-ball-size);
-		height: var(--az-ball-size);
-		overflow: visible;
-		transform: translate(-50%, -50%) rotate(var(--az-ball-angle));
-		transform-origin: center;
-	}
+    &__comet {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        overflow: visible;
+        width: var(--az-ball-size);
+        height: var(--az-ball-size);
+        transform: translate(-50%, -50%) rotate(var(--az-ball-angle));
+        transform-origin: center;
 
-	&__tail {
-		position: absolute;
-		top: 0;
-		right: 50%;
-		width: var(--az-ball-tail-size);
-		height: var(--az-ball-size);
-		border-radius: 999px;
-		filter: blur(3px);
-		pointer-events: none;
+        &--mint {
+            @include themes(color, $art: $color-mint-200, $dark: $extra-mint-300);
+        }
 
-		&--mint {
-			background: linear-gradient(
-				90deg,
-				rgba($color-mint-200, 0) 0%,
-				rgba($color-mint-200, 0.2) 28%,
-				rgba($color-mint-200, 0.65) 72%,
-				rgba($color-mint-200, 0.95) 100%
-			);
-		}
+        &--rose {
+            @include themes(color, $art: $color-rose-100, $dark: $extra-rose-300);
+        }
 
-		&--rose {
-			background: linear-gradient(
-				90deg,
-				rgba($color-rose-200, 0) 0%,
-				rgba($color-rose-200, 0.2) 28%,
-				rgba($color-rose-200, 0.65) 72%,
-				rgba($color-rose-200, 0.95) 100%
-			);
-		}
+        &--navy {
+            @include themes(color, $art: $color-navy-100, $dark: $extra-navy-300);
+        }
+    }
 
-		&--navy {
-			background: linear-gradient(
-				90deg,
-				rgba($color-navy-200, 0) 0%,
-				rgba($color-navy-200, 0.2) 28%,
-				rgba($color-navy-200, 0.65) 72%,
-				rgba($color-navy-200, 0.95) 100%
-			);
-		}
-	}
+    &__tail {
+        position: absolute;
+        top: 0;
+        right: 50%;
+        width: var(--az-ball-tail-size);
+        height: var(--az-ball-size);
+        border-radius: 12px;
+        filter: blur(3px);
+        pointer-events: none;
 
-	&__body {
-		position: absolute;
-		top: 0;
-		left: 0;
-		width: var(--az-ball-size);
-		height: var(--az-ball-size);
-		border-radius: 50%;
+        background: linear-gradient(
+            90deg,
+            rgb(from currentColor r g b / 0) 0%,
+            rgb(from currentColor r g b / .2) 28%,
+            rgb(from currentColor r g b / .65) 72%,
+            rgb(from currentColor r g b / .95) 100%
+        );
+    }
 
-		&--mint {
-			background: $color-mint-200;
-		}
-
-		&--rose {
-			background: $color-rose-200;
-		}
-
-		&--navy {
-			background: $color-navy-200;
-		}
-	}
+    &__body {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: var(--az-ball-size);
+        height: var(--az-ball-size);
+        border-radius: 50%;
+        background: currentColor;
+    }
 }
 </style>

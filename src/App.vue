@@ -1,10 +1,11 @@
 <template>
     <Layout>
-        <AppJezzBall/>
+        <AppJezzBall />
     </Layout>
 </template>
 
 <script lang="ts" setup>
-import Layout from '@/layouts/Cardboard.vue'
+import { Cardboard as Layout } from 'vue-design-system'
+
 import AppJezzBall from '@/components/AppJezzBall.vue'
 </script>
